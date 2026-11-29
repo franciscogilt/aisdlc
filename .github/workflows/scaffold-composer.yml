@@ -1,0 +1,17 @@
+name: scaffold-composer
+on:
+  push:
+    branches: [scaffold-composer]
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.5"
+      - working-directory: starter_apps/laravel
+        run: |
+          composer update --no-install --no-interaction
+          composer audit --locked
+          echo "BEGIN"; base64 -w0 composer.lock; echo; echo "END"
