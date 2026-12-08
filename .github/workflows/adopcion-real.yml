@@ -33,8 +33,10 @@ jobs:
           - { repo: gothinkster/golang-gin-realworld-example-app, sha: de2be2ab883217c609a22b3872f200d9fad9cfb9, stack: go }
           - { repo: basecamp/once-campfire, sha: c3d35b41092840ba3dd201579e90a9062aef3540, stack: rails }
           - { repo: koel/koel, sha: b5a0069bcc20c67ba6aff429e7c59b4db7f8c73e, stack: laravel }
-          - { repo: jasontaylordev/CleanArchitecture, sha: daf46a6d250f85cf27e0489229f05cd3ccdde891, stack: dotnet }
-          - { repo: hagopj13/node-express-boilerplate, sha: 179ae84efec61b14206d0305d941daed6c6d07f9, stack: express }
+          # Sus tests de aceptacion necesitan navegadores de Playwright y un build Release (su CI los prepara).
+          - { repo: jasontaylordev/CleanArchitecture, sha: daf46a6d250f85cf27e0489229f05cd3ccdde891, stack: dotnet, skip: Test }
+          # Sus tests de integracion necesitan MongoDB corriendo.
+          - { repo: hagopj13/node-express-boilerplate, sha: 179ae84efec61b14206d0305d941daed6c6d07f9, stack: express, skip: Test }
     steps:
       - uses: actions/checkout@v7
       - name: Clonar el proyecto en el commit fijado

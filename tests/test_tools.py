@@ -372,7 +372,7 @@ class ExistingProjectTests(unittest.TestCase):
                 (p / name).parent.mkdir(parents=True, exist_ok=True)
                 (p / name).write_text(content)
             self.assertEqual(sk.main(["--stack", stack, "--out", tmp]), 0)
-            return {f: (p / f).read_text() for f in (".github/workflows/ci.yml", "Dockerfile")}
+            return {f: (p / f).read_text() if (p / f).exists() else "" for f in (".github/workflows/ci.yml", "Dockerfile")}
 
     def test_python_requirements_folder(self):
         out = self.gen_tree("django", {"manage.py": "", "requirements/development.txt": "-r base.txt\n",
@@ -416,6 +416,32 @@ class ExistingProjectTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(sk.main(["--stack", "go", "--out", tmp]), 0)
             self.assertFalse((pathlib.Path(tmp) / ".prettierignore").exists())
+
+    def test_laravel_uses_own_lint_and_frontend_package_manager(self):
+        out = self.gen_tree("laravel", {"composer.json": '{"scripts": {"lint": "mago lint"}}',
+                                        "package.json": '{"scripts": {"build": "vite build"}}', "pnpm-lock.yaml": "x"})
+        ci = out[".github/workflows/ci.yml"]
+        self.assertIn("composer lint", ci)
+        self.assertNotIn("pint", ci)
+        self.assertIn("pnpm install --frozen-lockfile", ci)
+        self.assertIn("pnpm run build", ci)
+        self.assertNotIn("npm run build --if-present", ci)
+
+    def test_laravel_without_pint_skips_lint(self):
+        out = self.gen_tree("laravel", {"composer.json": '{"require": {"laravel/framework": "^13"}}'})
+        self.assertIn("no trae laravel/pint", out[".github/workflows/ci.yml"])
+
+    def test_system_packages_are_taken_from_existing_ci(self):
+        out = self.gen_tree("rails", {".github/workflows/test.yml":
+                                      "jobs:\n  t:\n    steps:\n      - run: sudo apt-get update && "
+                                      "sudo apt-get install --no-install-recommends -y libvips ffmpeg\n"})
+        ci = out[".github/workflows/ci.yml"]
+        self.assertIn("sudo apt-get install --no-install-recommends -y libvips ffmpeg", ci)
+        self.assertLess(ci.index("Dependencias del sistema"), ci.index("- name: Install"))
+
+    def test_node_env_example_is_copied(self):
+        out = self.gen_tree("express", {"package.json": '{"scripts": {"test": "jest"}}', ".env.example": "PORT=3000\n"})
+        self.assertIn("[ -f .env ] || cp .env.example .env", out[".github/workflows/ci.yml"])
 
     def test_agents_md_is_imported(self):
         with tempfile.TemporaryDirectory() as tmp:

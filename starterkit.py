@@ -2241,6 +2241,100 @@ def sync_prettierignore(out, files):
             "`prettier --check` no falle por ellos.")
 
 
+def node_pm(out):
+    """Gestor de paquetes de Node del proyecto (por su lockfile), o None si no hay package.json."""
+    if not (out / "package.json").exists():
+        return None
+    if (out / "pnpm-lock.yaml").exists():
+        return "pnpm"
+    if (out / "yarn.lock").exists():
+        return "yarn-berry" if (out / ".yarnrc.yml").exists() else "yarn"
+    if (out / "bun.lock").exists() or (out / "bun.lockb").exists():
+        return "bun"
+    return "npm"
+
+
+NODE_INSTALL = {"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile --config.strict-dep-builds=false",
+                "yarn": "yarn install --frozen-lockfile", "yarn-berry": "yarn install --immutable",
+                "bun": "bun install --frozen-lockfile"}
+NODE_RUN = {"npm": "npm run", "pnpm": "pnpm run", "yarn": "yarn run", "yarn-berry": "yarn run", "bun": "bun run"}
+
+
+def _json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def adapt_laravel_project(files, out, stack):
+    """Laravel existente: usa su propio lint (composer lint) y compila el frontend con su gestor de paquetes."""
+    if stack != "laravel" or not (out / "composer.json").exists():
+        return files, []
+    notes = []
+    composer = _json(out / "composer.json")
+    dev = {**composer.get("require", {}), **composer.get("require-dev", {})}
+    if "lint" in composer.get("scripts", {}):
+        lint = "composer lint"
+        notes.append("Lint: uso tu script `composer lint`.")
+    elif "laravel/pint" in dev:
+        lint = None  # el de la plantilla
+    else:
+        lint = 'echo "composer.json no trae laravel/pint ni un script lint: paso omitido"'
+        notes.append("No hay Pint ni `composer lint`: el CI salta el lint hasta que agregues uno.")
+    pm = node_pm(out)
+    build = None
+    if pm:
+        scripts = _json(out / "package.json").get("scripts", {})
+        prep = {"pnpm": "corepack enable\n", "yarn": "corepack enable\n", "yarn-berry": "corepack enable\n",
+                "bun": f"npm install -g bun@{RT['bun']}.x\n", "npm": ""}[pm]
+        build = (prep + NODE_INSTALL[pm] + "\n" + (f"{NODE_RUN[pm]} build" if "build" in scripts
+                 else 'echo "package.json no define el script build: paso omitido"'))
+        if pm != "npm":
+            notes.append(f"Frontend con {pm.split('-')[0]}: el build del CI lo instala y compila con ese gestor.")
+
+    def fix(path, text):
+        if path != ".github/workflows/ci.yml":
+            return text
+        if lint:
+            text = text.replace("          ./vendor/bin/pint --test\n", "          " + lint + "\n")
+        if build:
+            text = text.replace("          [ ! -f package.json ] || npm run build --if-present\n",
+                                "".join(f"          {ln}\n" for ln in build.splitlines()))
+        return text
+
+    return [(p, fix(p, c), m, e) for p, c, m, e in files], notes
+
+
+APT_RE = __import__("re").compile(r"apt(?:-get)?\s+install\s+([^\n&|;]+)")
+
+
+def adapt_system_deps(files, out):
+    """Si el CI propio del proyecto instala paquetes del sistema (apt-get), el CI generado los instala tambien:
+    sin ellos fallan tests que dependen de librerias nativas (libvips, ffmpeg, libpq...)."""
+    wf_dir = out / ".github/workflows"
+    pkgs = []
+    for wf in sorted(wf_dir.glob("*.y*ml")) if wf_dir.exists() else []:
+        for m in APT_RE.finditer(wf.read_text(encoding="utf-8", errors="replace")):
+            for tok in m.group(1).split():
+                if tok.startswith(("-", "$")) or "=" in tok or tok in pkgs:
+                    continue
+                pkgs.append(tok)
+    if not pkgs:
+        return files, []
+    step = ("      - name: Dependencias del sistema (tomadas de tu CI)\n        run: |\n"
+            "          sudo apt-get update\n"
+            f"          sudo apt-get install --no-install-recommends -y {' '.join(pkgs)}\n")
+
+    def fix(path, text):
+        if path == ".github/workflows/ci.yml" and "Dependencias del sistema" not in text:
+            text = text.replace("      - name: Install\n", step + "      - name: Install\n", 1)
+        return text
+
+    return ([(p, fix(p, c), m, e) for p, c, m, e in files],
+            ["Tu CI instala paquetes del sistema (" + ", ".join(pkgs) + "): el CI generado los instala tambien."])
+
+
 AGENTS_IMPORT = ("@AGENTS.md\n\n> Este proyecto ya tenia `AGENTS.md`: Claude Code lo importa en la linea de arriba.\n"
                  "> Si algo de abajo lo contradice, manda `AGENTS.md`; ajusta este archivo para alinearlos.\n\n")
 
@@ -2291,8 +2385,15 @@ def adapt_node_project(files, out, stack):
     lock = {"npm": "package*.json", "pnpm": "package.json pnpm-lock.yaml", "yarn": "package.json yarn.lock",
             "yarn-berry": "package.json yarn.lock", "bun": "package.json bun.lock*"}[pm]
 
+    env_copy = (out / ".env.example").exists() and not (out / ".env").exists() and stack != "angular"
+    if env_copy:
+        notes.append("Hay .env.example: el CI lo copia a .env antes de instalar "
+                     "(muchas apps validan su entorno al cargar).")
+
     def fix(path, text):
         if path == ".github/workflows/ci.yml":
+            if env_copy:
+                text = text.replace("          npm ci\n", "          [ -f .env ] || cp .env.example .env\n          npm ci\n", 1)
             def cmd(sc):
                 if sc in scripts:
                     return f"{run} {sc}"
@@ -2394,6 +2495,8 @@ def main(argv=None):
         files, notes = adapt_node_project(files, out, m["stack"]) if not m.get("with_app") else (files, [])
         files, more = adapt_runtime(files, out, m["stack"]) if not m.get("with_app") else (files, [])
         files, more = adapt_python_project(files, out, m["stack"]) if not m.get("with_app") else (files, [])
+        files, more = adapt_laravel_project(files, out, m["stack"]) if not m.get("with_app") else (files, [])
+        files, more = adapt_system_deps(files, out) if not m.get("with_app") else (files, [])
         files, more = adapt_agents_md(files, out)
         notes = []  # los avisos ya se mostraron al adoptar
         rep = write_files(out, files, update=True)
@@ -2422,6 +2525,10 @@ def main(argv=None):
             files, more = adapt_runtime(files, out, stack)
             notes += more
             files, more = adapt_python_project(files, out, stack)
+            notes += more
+            files, more = adapt_laravel_project(files, out, stack)
+            notes += more
+            files, more = adapt_system_deps(files, out)
             notes += more
             files, more = adapt_agents_md(files, out)
             notes += more
