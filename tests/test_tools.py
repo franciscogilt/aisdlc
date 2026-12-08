@@ -398,6 +398,25 @@ class ExistingProjectTests(unittest.TestCase):
         self.assertIn('cache-dependency-path: "pyproject.toml"', ci)
         self.assertNotIn("requirements.txt", ci.split("Install")[1].split("Lint")[0])
 
+    def test_prettier_project_ignores_kit_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp)
+            (p / "package.json").write_text('{"scripts": {"test": "prettier --check ."}}')
+            (p / ".prettierignore").write_text("dist\n")
+            self.assertEqual(sk.main(["--stack", "nextjs", "--out", tmp]), 0)
+            ignore = (p / ".prettierignore").read_text()
+            self.assertTrue(ignore.startswith("dist\n"))  # lo del usuario queda intacto
+            for entry in (".claude/", "evals/", "intent/_templates/", "CLAUDE.md", "SDLC-README.md"):
+                self.assertIn(entry + "\n", ignore)
+            self.assertNotIn("intent/\n", ignore)
+            self.assertEqual(sk.main(["--update", "--out", tmp]), 0)
+            self.assertEqual((p / ".prettierignore").read_text().count(sk.PRETTIER_BEGIN), 1)  # idempotente
+
+    def test_no_prettier_no_ignore_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(sk.main(["--stack", "go", "--out", tmp]), 0)
+            self.assertFalse((pathlib.Path(tmp) / ".prettierignore").exists())
+
     def test_agents_md_is_imported(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = pathlib.Path(tmp)

@@ -2190,6 +2190,57 @@ def adapt_python_project(files, out, stack):
     return [(p, fix(p, c), m, e) for p, c, m, e in files], [note]
 
 
+PRETTIER_BEGIN = "# >>> aisdlc: archivos del kit (los mantiene la fabrica; no los formatea Prettier)"
+PRETTIER_END = "# <<< aisdlc"
+PRETTIER_EXT = (".md", ".json", ".yml", ".yaml", ".js", ".mjs", ".cjs", ".ts", ".css", ".html")
+
+
+def uses_prettier(out):
+    if any(out.glob(".prettierrc*")) or any(out.glob("prettier.config.*")):
+        return True
+    try:
+        pj = json.loads((out / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    deps = {**pj.get("dependencies", {}), **pj.get("devDependencies", {})}
+    return "prettier" in pj or "prettier" in deps or any("prettier" in v for v in pj.get("scripts", {}).values())
+
+
+def sync_prettierignore(out, files):
+    """Proyecto con Prettier: los archivos del kit no siguen su formato y romperian `prettier --check .`.
+    Los lista en un bloque propio de .prettierignore (el resto del archivo no se toca). Devuelve un aviso o None."""
+    if not uses_prettier(out):
+        return None
+    tops = []
+    for rel, *_ in files:
+        if not rel.endswith(PRETTIER_EXT) or not (out / rel).exists():
+            continue
+        top = rel.split("/")[0]
+        if top in (".claude", "evals"):  # carpetas enteras del kit
+            entry = top + "/"
+        elif rel.startswith("intent/_templates/"):  # las tareas del equipo (intent/<ID>/) si se formatean
+            entry = "intent/_templates/"
+        else:
+            entry = rel
+        if entry not in tops:
+            tops.append(entry)
+    if (out / ".github/starter-workflows").exists():
+        tops.append(".github/starter-workflows/")
+    block = "\n".join([PRETTIER_BEGIN, *tops, PRETTIER_END]) + "\n"
+    path = out / ".prettierignore"
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    if PRETTIER_BEGIN in old and PRETTIER_END in old:
+        i, j = old.index(PRETTIER_BEGIN), old.index(PRETTIER_END) + len(PRETTIER_END) + 1
+        new = old[:i] + block + old[j:]
+    else:
+        new = old + ("\n" if old and not old.endswith("\n") else "") + ("\n" if old else "") + block
+    if new == old:
+        return None
+    path.write_text(new, encoding="utf-8")
+    return ("El proyecto usa Prettier: agregue los archivos del kit a .prettierignore (bloque 'aisdlc') para que "
+            "`prettier --check` no falle por ellos.")
+
+
 AGENTS_IMPORT = ("@AGENTS.md\n\n> Este proyecto ya tenia `AGENTS.md`: Claude Code lo importa en la linea de arriba.\n"
                  "> Si algo de abajo lo contradice, manda `AGENTS.md`; ajusta este archivo para alinearlos.\n\n")
 
@@ -2341,6 +2392,7 @@ def main(argv=None):
         files, more = adapt_agents_md(files, out)
         notes = []  # los avisos ya se mostraron al adoptar
         rep = write_files(out, files, update=True)
+        sync_prettierignore(out, files)
         print(f"Actualizado desde starterkit {VERSION} (generado con {m['version']}):")
     else:
         interactive = a.stack is None
@@ -2369,6 +2421,8 @@ def main(argv=None):
             files, more = adapt_agents_md(files, out)
             notes += more
         rep = write_files(out, files, force=a.force)
+        if (note := sync_prettierignore(out, files)):
+            notes.append(note)
         print(f"\nStarter kit para {STACKS[stack]['label']} en {out}:")
     for k, v in rep.items():
         if v:
