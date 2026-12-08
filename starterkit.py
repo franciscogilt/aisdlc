@@ -333,7 +333,7 @@ SECRET_PATTERNS = [".env"]
 # ----------------------------------------------------------------------------
 VERSION = "1.0.0"
 RT = dict(python="3.14", node="26", java="25", dotnet="10.0", go="1.27",
-          ruby="4.0", php="8.5", postgres="18")
+          ruby="4.0", php="8.5", postgres="18", bun="1.4")
 OWNER_DEFAULT = "@TU-ORG/plataforma"
 PLUGIN_NAME = "aisdlc"
 PLUGIN_AUTHOR = "franciscogilt"
@@ -2068,6 +2068,10 @@ def write_files(out: Path, files, force=False, update=False):
                 key = "actualizado"
             elif rel in SIDE_FILES:
                 target, key = path.with_name(path.stem + ".starter" + path.suffix), "revisar"
+            elif rel.startswith(".github/workflows/"):
+                # Ya hay un workflow con ese nombre: la version de la fabrica queda fuera de workflows/ (no se ejecuta)
+                # para comparar y copiar lo que falte (auditoria, evals del hook, secretos...).
+                target, key = out / ".github/starter-workflows" / path.name, "revisar"
             else:
                 rep["omitido"].append(rel)
                 continue
@@ -2133,6 +2137,122 @@ _re_sub = __import__("re").sub
 NODE_STACKS = ("express", "nextjs", "react", "angular")
 
 
+PY_STACKS = ("fastapi", "django")
+REQ_DEV = ("development.txt", "dev.txt", "local.txt", "test.txt", "base.txt")
+REQ_PROD = ("production.txt", "prod.txt", "base.txt")
+
+
+def adapt_python_project(files, out, stack):
+    """Proyecto Python sin requirements.txt en la raiz: usa requirements/<x>.txt o pyproject.toml."""
+    if stack not in PY_STACKS:
+        return files, []
+    req = out / "requirements"
+    dev = next((f"requirements/{f}" for f in REQ_DEV if (req / f).exists()), None)
+    if (out / "requirements.txt").exists():
+        if not dev or dev.endswith("base.txt"):
+            return files, []
+        # requirements.txt suele ser produccion; las herramientas de desarrollo y test viven en requirements/
+        line = "if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi\n"
+        files = [(p, c.replace(line, f"pip install -r {dev}\n") if p == ".github/workflows/ci.yml" else c, m, e)
+                 for p, c, m, e in files]
+        return files, [f"El CI instala tambien {dev} (herramientas de desarrollo y test)."]
+    prod = next((f"requirements/{f}" for f in REQ_PROD if (req / f).exists()), dev)
+    pyproject = out / "pyproject.toml"
+    if dev:
+        install, audit, cache_on = f"pip install -r {dev}", f"pip-audit -r {dev}", "requirements/*.txt"
+        docker = (f"COPY requirements/ requirements/\nRUN pip install --no-cache-dir -r {prod}\n")
+        note = f"Dependencias en requirements/: el CI instala {dev} y la imagen {prod}."
+    elif pyproject.exists():
+        try:
+            import tomllib
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+        extras = (data.get("project") or {}).get("optional-dependencies") or {}
+        extra = next((e for e in ("dev", "test", "tests") if e in extras), None)
+        install = f'pip install -e ".[{extra}]"' if extra else "pip install -e ."
+        audit, cache_on = "pip-audit", "pyproject.toml"  # sin -r: audita el entorno ya instalado
+        docker = "COPY . .\nRUN pip install --no-cache-dir .\n"
+        note = ("Proyecto con pyproject.toml: el CI usa " + install + "."
+                + (" Tiene uv.lock: si prefieres uv, cambia install por `uv sync`." if (out / "uv.lock").exists() else ""))
+    else:
+        return files, []
+
+    def fix(path, text):
+        if path == ".github/workflows/ci.yml":
+            text = text.replace("pip install -r requirements.txt\n", install + "\n")
+            text = text.replace("pip-audit -r requirements.txt", audit)
+            text = text.replace('          cache: pip\n', f'          cache: pip\n          cache-dependency-path: "{cache_on}"\n')
+        elif path == "Dockerfile":
+            text = text.replace("COPY requirements.txt .\nRUN pip install --no-cache-dir -r requirements.txt\n", docker)
+        return text
+
+    return [(p, fix(p, c), m, e) for p, c, m, e in files], [note]
+
+
+PRETTIER_BEGIN = "# >>> aisdlc: archivos del kit (los mantiene la fabrica; no los formatea Prettier)"
+PRETTIER_END = "# <<< aisdlc"
+PRETTIER_EXT = (".md", ".json", ".yml", ".yaml", ".js", ".mjs", ".cjs", ".ts", ".css", ".html")
+
+
+def uses_prettier(out):
+    if any(out.glob(".prettierrc*")) or any(out.glob("prettier.config.*")):
+        return True
+    try:
+        pj = json.loads((out / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    deps = {**pj.get("dependencies", {}), **pj.get("devDependencies", {})}
+    return "prettier" in pj or "prettier" in deps or any("prettier" in v for v in pj.get("scripts", {}).values())
+
+
+def sync_prettierignore(out, files):
+    """Proyecto con Prettier: los archivos del kit no siguen su formato y romperian `prettier --check .`.
+    Los lista en un bloque propio de .prettierignore (el resto del archivo no se toca). Devuelve un aviso o None."""
+    if not uses_prettier(out):
+        return None
+    tops = []
+    for rel, *_ in files:
+        if not rel.endswith(PRETTIER_EXT) or not (out / rel).exists():
+            continue
+        top = rel.split("/")[0]
+        if top in (".claude", "evals"):  # carpetas enteras del kit
+            entry = top + "/"
+        elif rel.startswith("intent/_templates/"):  # las tareas del equipo (intent/<ID>/) si se formatean
+            entry = "intent/_templates/"
+        else:
+            entry = rel
+        if entry not in tops:
+            tops.append(entry)
+    if (out / ".github/starter-workflows").exists():
+        tops.append(".github/starter-workflows/")
+    block = "\n".join([PRETTIER_BEGIN, *tops, PRETTIER_END]) + "\n"
+    path = out / ".prettierignore"
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    if PRETTIER_BEGIN in old and PRETTIER_END in old:
+        i, j = old.index(PRETTIER_BEGIN), old.index(PRETTIER_END) + len(PRETTIER_END) + 1
+        new = old[:i] + block + old[j:]
+    else:
+        new = old + ("\n" if old and not old.endswith("\n") else "") + ("\n" if old else "") + block
+    if new == old:
+        return None
+    path.write_text(new, encoding="utf-8")
+    return ("El proyecto usa Prettier: agregue los archivos del kit a .prettierignore (bloque 'aisdlc') para que "
+            "`prettier --check` no falle por ellos.")
+
+
+AGENTS_IMPORT = ("@AGENTS.md\n\n> Este proyecto ya tenia `AGENTS.md`: Claude Code lo importa en la linea de arriba.\n"
+                 "> Si algo de abajo lo contradice, manda `AGENTS.md`; ajusta este archivo para alinearlos.\n\n")
+
+
+def adapt_agents_md(files, out):
+    """Proyecto con AGENTS.md (convencion compartida entre agentes): el CLAUDE.md generado lo importa."""
+    if not (out / "AGENTS.md").exists():
+        return files, []
+    files = [(p, AGENTS_IMPORT + c if p == "CLAUDE.md" else c, m, e) for p, c, m, e in files]
+    return files, ["Encontre AGENTS.md: CLAUDE.md lo importa (@AGENTS.md) para no duplicar instrucciones."]
+
+
 def adapt_node_project(files, out, stack):
     """Proyecto Node existente: usa su gestor de paquetes (pnpm/yarn) y no exige scripts que no tiene.
     Devuelve los avisos para mostrar al usuario."""
@@ -2149,34 +2269,58 @@ def adapt_node_project(files, out, stack):
     elif (out / "yarn.lock").exists():
         pm = "yarn-berry" if (out / ".yarnrc.yml").exists() else "yarn"
     elif (out / "bun.lock").exists() or (out / "bun.lockb").exists():
-        return files, ["Proyecto con bun: el CI generado usa npm; ajusta install/test/build a mano."]
+        pm = "bun"
     else:
         pm = "npm"
     missing = [x for x in ("lint", "test", "build") if x not in scripts]
     if missing:
         notes.append("Tu package.json no define los scripts: " + ", ".join(missing)
                      + ". El CI los omite (--if-present) hasta que los agregues; sin lint ni tests el CI controla poco.")
-    run = {"npm": "npm run", "pnpm": "pnpm run", "yarn": "yarn run", "yarn-berry": "yarn run"}[pm]
-    install = {"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --frozen-lockfile",
-               "yarn-berry": "yarn install --immutable"}[pm]
+    run = {"npm": "npm run", "pnpm": "pnpm run", "yarn": "yarn run", "yarn-berry": "yarn run", "bun": "bun run"}[pm]
+    install = {"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile --config.strict-dep-builds=false", "yarn": "yarn install --frozen-lockfile",
+               "yarn-berry": "yarn install --immutable", "bun": "bun install --frozen-lockfile"}[pm]
     audit = {"npm": "npm audit --audit-level=high", "pnpm": "pnpm audit --audit-level=high",
-             "yarn": "yarn audit --level high", "yarn-berry": "yarn npm audit --severity high"}[pm]
-    cache = {"npm": "npm", "pnpm": "pnpm", "yarn": "yarn", "yarn-berry": "yarn"}[pm]
+             "yarn": "yarn audit --level high", "yarn-berry": "yarn npm audit --severity high",
+             "bun": "bun audit --audit-level=high"}[pm]
+    cache = {"npm": "npm", "pnpm": "pnpm", "yarn": "yarn", "yarn-berry": "yarn", "bun": None}[pm]
     lock = {"npm": "package*.json", "pnpm": "package.json pnpm-lock.yaml", "yarn": "package.json yarn.lock",
-            "yarn-berry": "package.json yarn.lock"}[pm]
+            "yarn-berry": "package.json yarn.lock", "bun": "package.json bun.lock*"}[pm]
 
     def fix(path, text):
         if path == ".github/workflows/ci.yml":
+            def cmd(sc):
+                if sc in scripts:
+                    return f"{run} {sc}"
+                # pnpm y bun pasan al script los flags que van detras de su nombre, y yarn no tiene --if-present:
+                # sin script, el paso lo dice y no ejecuta nada.
+                if pm == "npm":
+                    return f"{run} {sc} --if-present"
+                return f'echo "package.json no define el script {sc}: paso omitido"'
+
             for sc in ("lint", "build"):
-                text = text.replace(f"npm run {sc}\n", f"{run} {sc}{'' if sc in scripts else ' --if-present'}\n")
-            text = text.replace("          npm test\n", f"          {'npm test' if pm == 'npm' else run + ' test'}"
-                                f"{'' if 'test' in scripts else ' --if-present'}\n")
+                text = text.replace(f"npm run {sc}\n", cmd(sc) + "\n")
+            text = text.replace("          npm test\n", "          " + ("npm test" + ("" if "test" in scripts else " --if-present")
+                                if pm == "npm" else cmd("test")) + "\n")
+            if pm != "npm":  # p. ej. Angular: "npm test -- --watch=false"; pnpm/yarn/bun pasan los flags sin "--"
+                text = _re_sub(r"          npm test -- (.+)\n", lambda m: "          " + (f"{cmd('test')} {m.group(1)}"
+                               if "test" in scripts else cmd("test")) + "\n", text)
             text = text.replace("npm ci", install).replace("npm audit --audit-level=high", audit)
-            if pm != "npm":
+            if pm == "bun":
+                # setup-node no sabe cachear bun; Node sigue haciendo falta para las herramientas (ng, next...)
+                text = text.replace("          cache: npm\n", "")
+                text = _re_sub(r"      - uses: actions/setup-node@(v\d+)\n        with:\n          node-version: \S+\n",
+                               lambda m: m.group(0) + "      - uses: oven-sh/setup-bun@v2\n"
+                               f"        with:\n          bun-version: \"{RT['bun']}.x\"\n", text, count=1)
+            elif pm != "npm":
                 text = text.replace('"cache": "npm"', f'"cache": "{cache}"').replace("cache: npm", f"cache: {cache}")
                 text = _re_sub(r"      - uses: actions/setup-node@(v\d+)",
                                lambda m: "      - name: Activar corepack\n        run: corepack enable\n" + m.group(0),
                                text, count=1)
+        elif path == "Dockerfile" and pm == "bun":
+            text = text.replace("COPY package*.json ./", f"COPY {lock} ./")
+            text = text.replace("RUN npm ci --omit=dev", f"RUN npm install -g bun@{RT['bun']}.x && {install} --production")
+            text = text.replace("RUN npm ci", f"RUN npm install -g bun@{RT['bun']}.x && {install}")
+            text = text.replace("RUN npm run build", f"RUN {run} build")
         elif path == "Dockerfile" and pm != "npm":
             text = text.replace("COPY package*.json ./", f"COPY {lock} ./")
             text = text.replace("RUN npm ci --omit=dev", f"RUN corepack enable && {install} --prod")
@@ -2185,8 +2329,12 @@ def adapt_node_project(files, out, stack):
         return text
 
     files = [(path, fix(path, content), mode, exe) for path, content, mode, exe in files]
+    if pm == "pnpm":
+        notes.append("pnpm 11 corta la instalacion si hay paquetes con scripts de build sin aprobar: el CI lo desactiva "
+                     "(los omite con un aviso, como pnpm 10). Aprueba los que necesites con `pnpm approve-builds`.")
     if pm != "npm":
-        notes.append(f"Detectado {pm.split('-')[0]}: el CI y el Dockerfile lo usan (corepack).")
+        notes.append(f"Detectado {pm.split('-')[0]}: el CI y el Dockerfile lo usan"
+                     + (f" (bun {RT['bun']}.x)." if pm == "bun" else " (corepack)."))
     cfg = [x for x in ("next.config.mjs", "next.config.js", "next.config.ts") if (out / x).exists()]
     if stack == "nextjs" and cfg and "standalone" not in (out / cfg[0]).read_text():
         notes.append(f'Dockerfile: agrega output: "standalone" a {cfg[0]} (lo requiere la imagen).')
@@ -2240,8 +2388,11 @@ def main(argv=None):
                             m.get("plugin_repo", PLUGIN_REPO_DEFAULT), m.get("adopt", False))
         files, notes = adapt_node_project(files, out, m["stack"]) if not m.get("with_app") else (files, [])
         files, more = adapt_runtime(files, out, m["stack"]) if not m.get("with_app") else (files, [])
+        files, more = adapt_python_project(files, out, m["stack"]) if not m.get("with_app") else (files, [])
+        files, more = adapt_agents_md(files, out)
         notes = []  # los avisos ya se mostraron al adoptar
         rep = write_files(out, files, update=True)
+        sync_prettierignore(out, files)
         print(f"Actualizado desde starterkit {VERSION} (generado con {m['version']}):")
     else:
         interactive = a.stack is None
@@ -2265,7 +2416,13 @@ def main(argv=None):
             files, notes = adapt_node_project(files, out, stack)
             files, more = adapt_runtime(files, out, stack)
             notes += more
+            files, more = adapt_python_project(files, out, stack)
+            notes += more
+            files, more = adapt_agents_md(files, out)
+            notes += more
         rep = write_files(out, files, force=a.force)
+        if (note := sync_prettierignore(out, files)):
+            notes.append(note)
         print(f"\nStarter kit para {STACKS[stack]['label']} en {out}:")
     for k, v in rep.items():
         if v:
@@ -2273,6 +2430,9 @@ def main(argv=None):
             print("\n".join(f"  {'+' if k == 'creado' else '~' if k != 'omitido' else '='} {x}" for x in v))
     if rep["revisar"]:
         print("\nFusiona a mano los archivos *.starter.* con los tuyos.")
+        if any(x.startswith(".github/starter-workflows/") for x in rep["revisar"]):
+            print("Ya tenias workflows con el mismo nombre: los de la fabrica estan en .github/starter-workflows/\n"
+                  "(ahi no se ejecutan). Copia a tu CI lo que le falte; la fabrica no toca tus workflows.")
     if rep["omitido"]:
         print("\nLos omitidos ya existian; usa --force para sobrescribirlos.")
     for n in notes:

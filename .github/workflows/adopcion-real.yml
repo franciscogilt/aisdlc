@@ -1,0 +1,69 @@
+name: Adopcion en proyectos reales
+# Genera el kit con --adopt sobre proyectos open source conocidos (fijados a un commit) y ejecuta el CI que
+# produce la fabrica. Detecta lo que las apps de arranque no cubren: monorepos, gestores (bun, pnpm),
+# requirements/ en carpetas, AGENTS.md, CI propio... Corre si cambia el generador, a mano o cada mes.
+on:
+  pull_request:
+    paths: ["starterkit.py", "tools/run_ci_locally.py", ".github/workflows/adopcion-real.yml"]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 3 * *"
+concurrency:
+  group: adopcion-real-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  proyecto:
+    name: ${{ matrix.repo }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { repo: spring-projects/spring-petclinic, sha: 6b2ad3e46f086bcafdb102314a605e837f582e1e, stack: springboot }
+          - { repo: wagtail/bakerydemo, sha: 890285b95dcf980215ab9e9942d64ed2b47c48c3, stack: django, python: "3.12" }
+          # Su "test" es prettier --check y en este commit 2 archivos suyos ya no lo cumplen: fallo del proyecto.
+          # (Verificado que los archivos del kit no fallan gracias al bloque aisdlc de .prettierignore.)
+          - { repo: vercel/commerce, sha: f7521d57d29f0eb3d23c1399cf9bb299d61fcd21, stack: nextjs, skip: Test }
+          # Sus tests unitarios importan zone.js, que no esta en sus dependencias (su propio CI no los corre):
+          # fallo del proyecto, no de la fabrica. Se omite Test y se valida el resto.
+          - { repo: gothinkster/angular-realworld-example-app, sha: a7a19c511b0b25aab1d929a4c0fe6ba55aaeff5c, stack: angular, skip: Test }
+          - { repo: gothinkster/golang-gin-realworld-example-app, sha: de2be2ab883217c609a22b3872f200d9fad9cfb9, stack: go }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python || '3.14' }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.x"
+      - name: Clonar el proyecto en el commit fijado
+        run: |
+          git init -q "$RUNNER_TEMP/proj" && cd "$RUNNER_TEMP/proj"
+          git remote add origin "https://github.com/${{ matrix.repo }}"
+          git fetch -q --depth 1 origin "${{ matrix.sha }}" && git checkout -q FETCH_HEAD
+          git submodule update -q --init --depth 1 || true
+      - name: Generar el kit en modo adopcion
+        run: |
+          pip install pyyaml
+          python3 starterkit.py --stack "${{ matrix.stack }}" --out "$RUNNER_TEMP/proj" --adopt | tee "$RUNNER_TEMP/gen.txt"
+      - name: Ejecutar el CI que genero la fabrica
+        run: |
+          wf=.github/workflows/ci.yml
+          if [ -f "$RUNNER_TEMP/proj/.github/starter-workflows/ci.yml" ]; then wf=.github/starter-workflows/ci.yml; fi
+          echo "workflow: $wf"
+          skip=()
+          if [ -n "${{ matrix.skip }}" ]; then skip=(--skip "${{ matrix.skip }}"); fi
+          python3 tools/run_ci_locally.py "$RUNNER_TEMP/proj" --workflow "$wf" --venv "$RUNNER_TEMP/venv" "${skip[@]}"
