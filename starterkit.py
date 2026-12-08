@@ -332,7 +332,7 @@ SECRET_PATTERNS = [".env"]
 # Actions y las imagenes Docker al dia una vez generado el proyecto.
 # ----------------------------------------------------------------------------
 VERSION = "1.0.0"
-RT = dict(python="3.14", node="26", java="25", dotnet="10.0", go="1.27",
+RT = dict(python="3.15", node="26", java="25", dotnet="10.0", go="1.27",
           ruby="4.0", php="8.5", postgres="18")
 OWNER_DEFAULT = "@TU-ORG/plataforma"
 PLUGIN_NAME = "aisdlc"
