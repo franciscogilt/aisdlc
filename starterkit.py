@@ -2250,6 +2250,11 @@ def adapt_agents_md(files, out):
     if not (out / "AGENTS.md").exists():
         return files, []
     files = [(p, AGENTS_IMPORT + c if p == "CLAUDE.md" else c, m, e) for p, c, m, e in files]
+    if (out / "CLAUDE.md").exists():  # el CLAUDE.md del proyecto no se toca; la propuesta va en CLAUDE.starter.md
+        if "@AGENTS.md" in (out / "CLAUDE.md").read_text(encoding="utf-8", errors="replace"):
+            return files, []
+        return files, ["Encontre AGENTS.md y tu CLAUDE.md: si este no importa AGENTS.md, agrega `@AGENTS.md` "
+                       "al inicio (CLAUDE.starter.md lo muestra)."]
     return files, ["Encontre AGENTS.md: CLAUDE.md lo importa (@AGENTS.md) para no duplicar instrucciones."]
 
 
@@ -2275,7 +2280,7 @@ def adapt_node_project(files, out, stack):
     missing = [x for x in ("lint", "test", "build") if x not in scripts]
     if missing:
         notes.append("Tu package.json no define los scripts: " + ", ".join(missing)
-                     + ". El CI los omite (--if-present) hasta que los agregues; sin lint ni tests el CI controla poco.")
+                     + ". El CI salta esos pasos hasta que los agregues; sin lint ni tests el CI controla poco.")
     run = {"npm": "npm run", "pnpm": "pnpm run", "yarn": "yarn run", "yarn-berry": "yarn run", "bun": "bun run"}[pm]
     install = {"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile --config.strict-dep-builds=false", "yarn": "yarn install --frozen-lockfile",
                "yarn-berry": "yarn install --immutable", "bun": "bun install --frozen-lockfile"}[pm]
