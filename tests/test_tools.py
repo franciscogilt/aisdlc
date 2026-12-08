@@ -335,6 +335,94 @@ class ExistingProjectTests(unittest.TestCase):
     def test_malformed_package_json_does_not_crash(self):
         self.gen("express", {"package.json": "{no es json"})
 
+    def test_bun_project(self):
+        out = self.gen("angular", {"package.json": '{"scripts": {"build": "ng build", "test": "vitest"}}', "bun.lock": "x"})
+        ci = out[".github/workflows/ci.yml"]
+        self.assertIn("oven-sh/setup-bun@v", ci)
+        self.assertIn("bun install --frozen-lockfile", ci)
+        self.assertIn("bun run --if-present lint", ci)  # bun exige el flag antes del script
+        self.assertIn("bun run test --watch=false", ci)
+        self.assertIn("bun audit", ci)
+        self.assertNotIn("npm ", ci)
+        self.assertNotIn("cache: npm", ci)  # setup-node no sabe cachear bun
+        self.assertIn("bun install --frozen-lockfile", out["Dockerfile"])
+        self.assertIn("COPY package.json bun.lock* ./", out["Dockerfile"])
+
+    def test_pnpm_angular_passes_test_flags(self):
+        out = self.gen("angular", {"package.json": '{"scripts": {"test": "ng test"}}', "pnpm-lock.yaml": "x"})
+        self.assertIn("pnpm run test --watch=false", out[".github/workflows/ci.yml"])
+        self.assertNotIn("npm test", out[".github/workflows/ci.yml"])
+
+    def test_existing_workflow_is_kept_and_factory_one_goes_aside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp)
+            (p / ".github/workflows").mkdir(parents=True)
+            (p / ".github/workflows/ci.yml").write_text("name: mi ci\n")
+            self.assertEqual(sk.main(["--stack", "go", "--out", tmp]), 0)
+            self.assertEqual((p / ".github/workflows/ci.yml").read_text(), "name: mi ci\n")
+            aside = p / ".github/starter-workflows/ci.yml"
+            self.assertIn("quality", aside.read_text())
+            self.assertFalse((p / ".github/workflows/ci.starter.yml").exists())  # dentro de workflows/ se ejecutaria
+
+    def gen_tree(self, stack, files):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp)
+            for name, content in files.items():
+                (p / name).parent.mkdir(parents=True, exist_ok=True)
+                (p / name).write_text(content)
+            self.assertEqual(sk.main(["--stack", stack, "--out", tmp]), 0)
+            return {f: (p / f).read_text() for f in (".github/workflows/ci.yml", "Dockerfile")}
+
+    def test_python_requirements_folder(self):
+        out = self.gen_tree("django", {"manage.py": "", "requirements/development.txt": "-r base.txt\n",
+                                       "requirements/base.txt": "django\n", "requirements/production.txt": "-r base.txt\n"})
+        ci = out[".github/workflows/ci.yml"]
+        self.assertIn("pip install -r requirements/development.txt", ci)
+        self.assertIn("pip-audit -r requirements/development.txt", ci)
+        self.assertIn('cache-dependency-path: "requirements/*.txt"', ci)  # sin esto setup-python falla
+        self.assertNotIn("-r requirements.txt", ci)
+        self.assertIn("pip install --no-cache-dir -r requirements/production.txt", out["Dockerfile"])
+
+    def test_python_requirements_txt_plus_dev_folder(self):
+        out = self.gen_tree("django", {"requirements.txt": "-r requirements/production.txt\n",
+                                       "requirements/development.txt": "pytest\n", "requirements/production.txt": ""})
+        ci = out[".github/workflows/ci.yml"]
+        self.assertIn("pip install -r requirements.txt\n", ci)
+        self.assertIn("pip install -r requirements/development.txt\n", ci)
+
+    def test_python_pyproject_only(self):
+        out = self.gen_tree("fastapi", {"pyproject.toml": '[project]\nname = "x"\n[project.optional-dependencies]\ndev = ["pytest"]\n'})
+        ci = out[".github/workflows/ci.yml"]
+        self.assertIn('pip install -e ".[dev]"', ci)
+        self.assertIn('cache-dependency-path: "pyproject.toml"', ci)
+        self.assertNotIn("requirements.txt", ci.split("Install")[1].split("Lint")[0])
+
+    def test_agents_md_is_imported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp)
+            (p / "AGENTS.md").write_text("# reglas del equipo\n")
+            self.assertEqual(sk.main(["--stack", "go", "--out", tmp]), 0)
+            claude = (p / "CLAUDE.md").read_text()
+            self.assertTrue(claude.startswith("@AGENTS.md\n"))
+            self.assertEqual(sk.main(["--update", "--out", tmp]), 0)
+            self.assertFalse((p / "CLAUDE.starter.md").exists())  # --update no ve diferencias falsas
+
+
+class RunCiLocallyTests(unittest.TestCase):
+    def test_continue_on_error_is_tolerated_like_github(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp)
+            (p / ".github/workflows").mkdir(parents=True)
+            (p / ".github/workflows/x.yml").write_text(
+                "jobs:\n  quality:\n    steps:\n"
+                "      - name: lint\n        continue-on-error: true\n        run: exit 3\n"
+                "      - name: test\n        run: touch ran\n")
+            r = subprocess.run([sys.executable, str(ROOT / "tools/run_ci_locally.py"), tmp, "--workflow",
+                                ".github/workflows/x.yml"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertTrue((p / "ran").exists())  # el paso tolerado no detuvo el siguiente
+            self.assertIn("fallo tolerado", r.stdout)
+
 
 class AdoptModeTests(unittest.TestCase):
     def test_adopt_then_strict_by_stages(self):
