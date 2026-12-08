@@ -2237,16 +2237,22 @@ def adapt_node_project(files, out, stack):
 
     def fix(path, text):
         if path == ".github/workflows/ci.yml":
-            def cmd(sc):  # bun espera --if-present antes del script; npm/pnpm/yarn, despues
+            def cmd(sc):
                 if sc in scripts:
                     return f"{run} {sc}"
-                return f"{run} --if-present {sc}" if pm == "bun" else f"{run} {sc} --if-present"
+                # pnpm y bun pasan al script los flags que van detras de su nombre, y yarn no tiene --if-present:
+                # sin script, el paso lo dice y no ejecuta nada.
+                if pm == "npm":
+                    return f"{run} {sc} --if-present"
+                return f'echo "package.json no define el script {sc}: paso omitido"'
+
             for sc in ("lint", "build"):
                 text = text.replace(f"npm run {sc}\n", cmd(sc) + "\n")
             text = text.replace("          npm test\n", "          " + ("npm test" + ("" if "test" in scripts else " --if-present")
                                 if pm == "npm" else cmd("test")) + "\n")
             if pm != "npm":  # p. ej. Angular: "npm test -- --watch=false"; pnpm/yarn/bun pasan los flags sin "--"
-                text = _re_sub(r"          npm test -- (.+)\n", lambda m: f"          {cmd('test')} {m.group(1)}\n", text)
+                text = _re_sub(r"          npm test -- (.+)\n", lambda m: "          " + (f"{cmd('test')} {m.group(1)}"
+                               if "test" in scripts else cmd("test")) + "\n", text)
             text = text.replace("npm ci", install).replace("npm audit --audit-level=high", audit)
             if pm == "bun":
                 # setup-node no sabe cachear bun; Node sigue haciendo falta para las herramientas (ng, next...)

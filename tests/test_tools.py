@@ -318,7 +318,8 @@ class ExistingProjectTests(unittest.TestCase):
         ci = out[".github/workflows/ci.yml"]
         self.assertIn("pnpm install --frozen-lockfile --config.strict-dep-builds=false", ci)
         self.assertIn("corepack enable", ci)
-        self.assertIn("pnpm run lint --if-present", ci)  # no tiene lint: no debe romper el CI
+        self.assertIn("no define el script lint", ci)  # no tiene lint: no debe romper el CI
+        self.assertNotIn("--if-present", ci)  # pnpm se lo pasaria al script
         self.assertNotIn("npm ci", ci)
         self.assertIn("COPY package.json pnpm-lock.yaml ./", out["Dockerfile"])
 
@@ -340,7 +341,7 @@ class ExistingProjectTests(unittest.TestCase):
         ci = out[".github/workflows/ci.yml"]
         self.assertIn("oven-sh/setup-bun@v", ci)
         self.assertIn("bun install --frozen-lockfile", ci)
-        self.assertIn("bun run --if-present lint", ci)  # bun exige el flag antes del script
+        self.assertIn("no define el script lint", ci)
         self.assertIn("bun run test --watch=false", ci)
         self.assertIn("bun audit", ci)
         self.assertNotIn("npm ", ci)
