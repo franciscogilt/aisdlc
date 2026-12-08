@@ -316,7 +316,7 @@ class ExistingProjectTests(unittest.TestCase):
     def test_pnpm_project(self):
         out = self.gen("nextjs", {"package.json": '{"scripts": {"build": "next build"}}', "pnpm-lock.yaml": "x"})
         ci = out[".github/workflows/ci.yml"]
-        self.assertIn("pnpm install --frozen-lockfile", ci)
+        self.assertIn("pnpm install --frozen-lockfile --config.strict-dep-builds=false", ci)
         self.assertIn("corepack enable", ci)
         self.assertIn("pnpm run lint --if-present", ci)  # no tiene lint: no debe romper el CI
         self.assertNotIn("npm ci", ci)

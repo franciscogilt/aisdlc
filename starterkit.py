@@ -2226,7 +2226,7 @@ def adapt_node_project(files, out, stack):
         notes.append("Tu package.json no define los scripts: " + ", ".join(missing)
                      + ". El CI los omite (--if-present) hasta que los agregues; sin lint ni tests el CI controla poco.")
     run = {"npm": "npm run", "pnpm": "pnpm run", "yarn": "yarn run", "yarn-berry": "yarn run", "bun": "bun run"}[pm]
-    install = {"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile", "yarn": "yarn install --frozen-lockfile",
+    install = {"npm": "npm ci", "pnpm": "pnpm install --frozen-lockfile --config.strict-dep-builds=false", "yarn": "yarn install --frozen-lockfile",
                "yarn-berry": "yarn install --immutable", "bun": "bun install --frozen-lockfile"}[pm]
     audit = {"npm": "npm audit --audit-level=high", "pnpm": "pnpm audit --audit-level=high",
              "yarn": "yarn audit --level high", "yarn-berry": "yarn npm audit --severity high",
@@ -2272,6 +2272,9 @@ def adapt_node_project(files, out, stack):
         return text
 
     files = [(path, fix(path, content), mode, exe) for path, content, mode, exe in files]
+    if pm == "pnpm":
+        notes.append("pnpm 11 corta la instalacion si hay paquetes con scripts de build sin aprobar: el CI lo desactiva "
+                     "(los omite con un aviso, como pnpm 10). Aprueba los que necesites con `pnpm approve-builds`.")
     if pm != "npm":
         notes.append(f"Detectado {pm.split('-')[0]}: el CI y el Dockerfile lo usan"
                      + (f" (bun {RT['bun']}.x)." if pm == "bun" else " (corepack)."))
