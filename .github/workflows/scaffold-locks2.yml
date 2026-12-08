@@ -1,0 +1,29 @@
+name: scaffold-locks2
+on:
+  push:
+    branches: [scaffold-locks2]
+jobs:
+  locks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "4.0"
+      - name: npm
+        run: |
+          for a in express nextjs angular react; do
+            (cd starter_apps/$a && npm audit fix --package-lock-only && echo "== $a" && npm audit --audit-level=high --package-lock-only)
+          done
+      - name: bundler
+        working-directory: starter_apps/rails
+        run: |
+          bundle lock --update rack websocket-driver --conservative
+          gem install bundler-audit && bundle-audit check --update
+      - name: Exportar
+        run: |
+          tar czf /tmp/l.tgz starter_apps/*/package-lock.json starter_apps/rails/Gemfile.lock
+          echo "BEGIN"; base64 -w0 /tmp/l.tgz; echo; echo "END"
