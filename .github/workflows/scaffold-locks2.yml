@@ -16,7 +16,7 @@ jobs:
       - name: npm
         run: |
           for a in express nextjs angular react; do
-            (cd starter_apps/$a && npm audit fix --package-lock-only && echo "== $a" && npm audit --audit-level=high --package-lock-only)
+            (cd starter_apps/$a && { npm audit fix --package-lock-only || true; } && echo "== $a" && npm audit --audit-level=high --package-lock-only)
           done
       - name: bundler
         working-directory: starter_apps/rails
