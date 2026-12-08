@@ -24,7 +24,9 @@ jobs:
         include:
           - { repo: spring-projects/spring-petclinic, sha: 6b2ad3e46f086bcafdb102314a605e837f582e1e, stack: springboot }
           - { repo: wagtail/bakerydemo, sha: 890285b95dcf980215ab9e9942d64ed2b47c48c3, stack: django, python: "3.12" }
-          - { repo: vercel/commerce, sha: f7521d57d29f0eb3d23c1399cf9bb299d61fcd21, stack: nextjs }
+          # Su "test" es prettier --check y en este commit 2 archivos suyos ya no lo cumplen: fallo del proyecto.
+          # (Verificado que los archivos del kit no fallan gracias al bloque aisdlc de .prettierignore.)
+          - { repo: vercel/commerce, sha: f7521d57d29f0eb3d23c1399cf9bb299d61fcd21, stack: nextjs, skip: Test }
           # Sus tests unitarios importan zone.js, que no esta en sus dependencias (su propio CI no los corre):
           # fallo del proyecto, no de la fabrica. Se omite Test y se valida el resto.
           - { repo: gothinkster/angular-realworld-example-app, sha: a7a19c511b0b25aab1d929a4c0fe6ba55aaeff5c, stack: angular, skip: Test }
