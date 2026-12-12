@@ -414,7 +414,7 @@ def _dotnet():
 
 def _go():
     return dict(
-        setup=_step("actions/setup-go@v7", {"go-version-file": "go.mod"}),
+        setup=_step("actions/setup-go@v7", {"go-version-file": "go.mod", "check-latest": "true"}),
         install="go mod download",
         audit="go install golang.org/x/vuln/cmd/govulncheck@latest\ngovulncheck ./...",
         codeql="go", eco=[("gomod", "/")], port=8080, cport=8080,
@@ -858,7 +858,7 @@ def ci_yml(stack, db, adopt=False):
 ADOPT_STEPS = {"lint": "Lint", "audit": "Auditoria de dependencias"}
 # NuGet trata las vulnerabilidades como errores si el proyecto usa TreatWarningsAsErrors: en adopcion las informa
 # el paso de auditoria (tolerado) en vez de romper restore/test.
-NUGET_ADOPT = ' -p:WarningsNotAsErrors="NU1901;NU1902;NU1903;NU1904"  # adopcion:audit (quitar con --strict audit)'
+NUGET_ADOPT = ' -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904  # adopcion:audit (quitar con --strict audit)'
 
 
 def _adopt_ci(text, adopt):

@@ -465,7 +465,7 @@ class AdoptDotnetTests(unittest.TestCase):
             ci = pathlib.Path(tmp) / ".github/workflows/ci.yml"
             self.assertEqual(sk.main(["--stack", "dotnet", "--adopt", "--out", tmp]), 0)
             text = ci.read_text()
-            self.assertIn('dotnet restore -p:WarningsNotAsErrors="NU1901;NU1902;NU1903;NU1904"', text)
+            self.assertIn('dotnet restore -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904', text)
             self.assertIn('dotnet test -p:WarningsNotAsErrors=', text)
             yaml.safe_load(text)
             self.assertEqual(sk.main(["--strict", "audit", "--out", tmp]), 0)
