@@ -467,6 +467,7 @@ class AdoptDotnetTests(unittest.TestCase):
             text = ci.read_text()
             self.assertIn('dotnet restore -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904', text)
             self.assertIn('dotnet test -p:WarningsNotAsErrors=', text)
+            self.assertIn('dotnet build --no-restore -p:WarningsNotAsErrors=', text)
             yaml.safe_load(text)
             self.assertEqual(sk.main(["--strict", "audit", "--out", tmp]), 0)
             text = ci.read_text()

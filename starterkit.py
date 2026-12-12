@@ -869,9 +869,8 @@ def _adopt_ci(text, adopt):
         text = text.replace(f"      - name: {step}\n        run:",
                             f"      - name: {step}\n        continue-on-error: true  # adopcion:{key} (quitar con --strict {key})\n"
                             f"        run:")
-    for cmd in ("dotnet restore", "dotnet test"):
-        text = text.replace(f"          {cmd}\n", f"          {cmd}{NUGET_ADOPT}\n")
-    return text
+    # restore, test y build (este repite los avisos guardados por restore aunque use --no-restore)
+    return _re_sub(r"(?m)^(          dotnet (?:restore|test|build)\b[^\n#]*?)\s*$", lambda m: m.group(1) + NUGET_ADOPT, text)
 
 
 CODE_MARKERS = ("package.json", "requirements.txt", "pyproject.toml", "Pipfile", "pom.xml", "build.gradle", "go.mod",
