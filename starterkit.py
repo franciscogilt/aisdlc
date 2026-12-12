@@ -856,9 +856,9 @@ def ci_yml(stack, db, adopt=False):
 
 
 ADOPT_STEPS = {"lint": "Lint", "audit": "Auditoria de dependencias"}
-# NuGet trata las vulnerabilidades como errores si el proyecto usa TreatWarningsAsErrors: en adopcion las informa
-# el paso de auditoria (tolerado) en vez de romper restore/test.
-NUGET_ADOPT = ' -p:WarningsNotAsErrors=NU1901%3BNU1902%3BNU1903%3BNU1904  # adopcion:audit (quitar con --strict audit)'
+# NuGet trata las vulnerabilidades como errores si el proyecto usa TreatWarningsAsErrors: en adopcion se apaga su
+# auditoria durante restore/test/build y las informa el paso "Auditoria de dependencias" (tolerado hasta --strict).
+NUGET_ADOPT = ' -p:NuGetAudit=false  # adopcion:audit (quitar con --strict audit)'
 
 
 def _adopt_ci(text, adopt):
