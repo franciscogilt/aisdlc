@@ -856,6 +856,9 @@ def ci_yml(stack, db, adopt=False):
 
 
 ADOPT_STEPS = {"lint": "Lint", "audit": "Auditoria de dependencias"}
+# NuGet trata las vulnerabilidades como errores si el proyecto usa TreatWarningsAsErrors: en adopcion las informa
+# el paso de auditoria (tolerado) en vez de romper restore/test.
+NUGET_ADOPT = ' -p:WarningsNotAsErrors="NU1901;NU1902;NU1903;NU1904"  # adopcion:audit (quitar con --strict audit)'
 
 
 def _adopt_ci(text, adopt):
@@ -866,6 +869,8 @@ def _adopt_ci(text, adopt):
         text = text.replace(f"      - name: {step}\n        run:",
                             f"      - name: {step}\n        continue-on-error: true  # adopcion:{key} (quitar con --strict {key})\n"
                             f"        run:")
+    for cmd in ("dotnet restore", "dotnet test"):
+        text = text.replace(f"          {cmd}\n", f"          {cmd}{NUGET_ADOPT}\n")
     return text
 
 
@@ -889,6 +894,10 @@ def harden(out, what):
         if marker in text:
             text = text.replace(marker, "")
             done.append(k)
+        if k == "audit" and NUGET_ADOPT in text:
+            text = text.replace(NUGET_ADOPT, "")
+            if k not in done:
+                done.append(k)
     ci.write_text(text, encoding="utf-8")
     meta = out / ".claude" / "factory.json"
     if meta.exists() and "adopcion:" not in text:

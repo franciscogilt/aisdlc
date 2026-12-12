@@ -32,7 +32,8 @@ jobs:
           - { repo: gothinkster/angular-realworld-example-app, sha: a7a19c511b0b25aab1d929a4c0fe6ba55aaeff5c, stack: angular, skip: Test }
           - { repo: gothinkster/golang-gin-realworld-example-app, sha: de2be2ab883217c609a22b3872f200d9fad9cfb9, stack: go }
           - { repo: basecamp/once-campfire, sha: c3d35b41092840ba3dd201579e90a9062aef3540, stack: rails }
-          - { repo: koel/koel, sha: b5a0069bcc20c67ba6aff429e7c59b4db7f8c73e, stack: laravel }
+          # Su pnpm-lock fuerza vite-plus-core 1.3.0 mientras vite-plus 1.5.1 exige 1.5.1: el build falla por el proyecto.
+          - { repo: koel/koel, sha: b5a0069bcc20c67ba6aff429e7c59b4db7f8c73e, stack: laravel, skip: Build }
           # Sus tests de aceptacion necesitan navegadores de Playwright y un build Release (su CI los prepara).
           - { repo: jasontaylordev/CleanArchitecture, sha: daf46a6d250f85cf27e0489229f05cd3ccdde891, stack: dotnet, skip: Test }
           # Sus tests de integracion necesitan MongoDB corriendo.

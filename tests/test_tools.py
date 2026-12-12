@@ -459,6 +459,21 @@ class ExistingProjectTests(unittest.TestCase):
             self.assertFalse((p / "CLAUDE.starter.md").exists())  # --update no ve diferencias falsas
 
 
+class AdoptDotnetTests(unittest.TestCase):
+    def test_nuget_vulnerabilities_do_not_break_restore_until_strict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ci = pathlib.Path(tmp) / ".github/workflows/ci.yml"
+            self.assertEqual(sk.main(["--stack", "dotnet", "--adopt", "--out", tmp]), 0)
+            text = ci.read_text()
+            self.assertIn('dotnet restore -p:WarningsNotAsErrors="NU1901;NU1902;NU1903;NU1904"', text)
+            self.assertIn('dotnet test -p:WarningsNotAsErrors=', text)
+            yaml.safe_load(text)
+            self.assertEqual(sk.main(["--strict", "audit", "--out", tmp]), 0)
+            text = ci.read_text()
+            self.assertNotIn("WarningsNotAsErrors", text)
+            self.assertIn("          dotnet restore\n", text)
+
+
 class RunCiLocallyTests(unittest.TestCase):
     def test_continue_on_error_is_tolerated_like_github(self):
         with tempfile.TemporaryDirectory() as tmp:
