@@ -418,10 +418,11 @@ class ExistingProjectTests(unittest.TestCase):
             self.assertFalse((pathlib.Path(tmp) / ".prettierignore").exists())
 
     def test_laravel_uses_own_lint_and_frontend_package_manager(self):
-        out = self.gen_tree("laravel", {"composer.json": '{"scripts": {"lint": "mago lint"}}',
+        out = self.gen_tree("laravel", {"composer.json": '{"scripts": {"lint": "mago lint", "test": "pest"}}',
                                         "package.json": '{"scripts": {"build": "vite build"}}', "pnpm-lock.yaml": "x"})
         ci = out[".github/workflows/ci.yml"]
         self.assertIn("composer lint", ci)
+        self.assertIn("composer test", ci)
         self.assertNotIn("pint", ci)
         self.assertIn("pnpm install --frozen-lockfile", ci)
         self.assertIn("pnpm run build", ci)
@@ -438,6 +439,10 @@ class ExistingProjectTests(unittest.TestCase):
         ci = out[".github/workflows/ci.yml"]
         self.assertIn("sudo apt-get install --no-install-recommends -y libvips ffmpeg", ci)
         self.assertLess(ci.index("Dependencias del sistema"), ci.index("- name: Install"))
+
+    def test_frontend_does_not_copy_env_example(self):
+        out = self.gen_tree("nextjs", {"package.json": '{"scripts": {"build": "next build"}}', ".env.example": "X=1\n"})
+        self.assertNotIn("cp .env.example .env", out[".github/workflows/ci.yml"])
 
     def test_node_env_example_is_copied(self):
         out = self.gen_tree("express", {"package.json": '{"scripts": {"test": "jest"}}', ".env.example": "PORT=3000\n"})

@@ -2282,6 +2282,10 @@ def adapt_laravel_project(files, out, stack):
     else:
         lint = 'echo "composer.json no trae laravel/pint ni un script lint: paso omitido"'
         notes.append("No hay Pint ni `composer lint`: el CI salta el lint hasta que agregues uno.")
+    test = None
+    if "test" in composer.get("scripts", {}):
+        test = "COMPOSER_PROCESS_TIMEOUT=0 composer test"  # composer corta a los 300 s por defecto
+        notes.append("Tests: uso tu script `composer test`.")
     pm = node_pm(out)
     build = None
     if pm:
@@ -2298,6 +2302,8 @@ def adapt_laravel_project(files, out, stack):
             return text
         if lint:
             text = text.replace("          ./vendor/bin/pint --test\n", "          " + lint + "\n")
+        if test:
+            text = text.replace("          php artisan test\n", "          " + test + "\n")
         if build:
             text = text.replace("          [ ! -f package.json ] || npm run build --if-present\n",
                                 "".join(f"          {ln}\n" for ln in build.splitlines()))
@@ -2385,7 +2391,8 @@ def adapt_node_project(files, out, stack):
     lock = {"npm": "package*.json", "pnpm": "package.json pnpm-lock.yaml", "yarn": "package.json yarn.lock",
             "yarn-berry": "package.json yarn.lock", "bun": "package.json bun.lock*"}[pm]
 
-    env_copy = (out / ".env.example").exists() and not (out / ".env").exists() and stack != "angular"
+    # solo backends: un frontend (Next.js) usaria en el build los valores de ejemplo y fallaria al prerenderizar
+    env_copy = (out / ".env.example").exists() and not (out / ".env").exists() and stack == "express"
     if env_copy:
         notes.append("Hay .env.example: el CI lo copia a .env antes de instalar "
                      "(muchas apps validan su entorno al cargar).")
