@@ -61,6 +61,7 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+          check-latest: true  # el runner trae parches viejos en cache; govulncheck los marca
       - uses: shivammathur/setup-php@v2
         with:
           php-version: "8.4"

@@ -31,12 +31,12 @@ MIN_AGE_DAYS = 60
 RUNTIMES = {
     "python": ("python", False), "node": ("nodejs", True), "java": ("eclipse-temurin", True),
     "dotnet": ("dotnet", True), "go": ("go", False), "ruby": ("ruby", False),
-    "php": ("php", False), "postgres": ("postgresql", False),
+    "php": ("php", False), "postgres": ("postgresql", False), "bun": ("bun", False),
 }
 ACTIONS = [
     "actions/checkout", "actions/setup-python", "actions/setup-node", "actions/setup-java",
     "actions/setup-dotnet", "actions/setup-go", "ruby/setup-ruby", "shivammathur/setup-php",
-    "github/codeql-action", "anthropics/claude-code-action",
+    "oven-sh/setup-bun", "github/codeql-action", "anthropics/claude-code-action",
     "aws-actions/configure-aws-credentials", "aws-actions/amazon-ecr-login", "azure/login",
     "google-github-actions/auth", "google-github-actions/setup-gcloud",
 ]
