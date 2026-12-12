@@ -49,7 +49,7 @@ STACKS = {
     "dotnet": dict(
         label=".NET (C#)",
         test="dotnet test",
-        lint="dotnet format --verify-no-changes",
+        lint="dotnet format --verify-no-changes --no-restore",
         build="dotnet build --no-restore",
         run="dotnet run",
         protected=["/Migrations/"],
